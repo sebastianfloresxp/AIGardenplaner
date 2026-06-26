@@ -2,7 +2,7 @@ services:
   - type: web
     name: gardenplanner-api
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm ci && npm run build -w packages/shared && npm run build -w packages/engine && npm run build -w apps/api
     preDeployCommand: npm run db:migrate
     startCommand: npm run start -w apps/api
@@ -48,4 +48,4 @@ databases:
   - name: gardenplanner-db
     databaseName: gardenplanner
     user: gardenplanner
-    plan: starter
+    plan: free

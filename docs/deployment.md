@@ -10,6 +10,8 @@ This repo includes `render.yaml`, which creates:
 - `gardenplanner-web` - static React/Vite frontend
 - `gardenplanner-db` - managed Postgres database
 
+The blueprint uses Render's free plans for first deployment testing. Do not use the free database for production customer data because Render free Postgres databases expire. Upgrade the API service and Postgres database before a real public launch.
+
 In Render:
 
 1. Open **Blueprints**.
