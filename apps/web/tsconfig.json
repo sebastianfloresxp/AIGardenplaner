@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "jsx": "react-jsx",
+    "moduleResolution": "Bundler",
+    "rootDir": ".",
+    "outDir": "dist/types",
+    "baseUrl": ".",
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@gardenplanner/engine": ["../../packages/engine/src"],
+      "@gardenplanner/shared": ["../../packages/shared/src"]
+    }
+  },
+  "references": [
+    { "path": "../../packages/shared" },
+    { "path": "../../packages/engine" }
+  ],
+  "include": ["src", "vite.config.ts"]
+}

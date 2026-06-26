@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gardenplanner
+      POSTGRES_PASSWORD: gardenplanner
+      POSTGRES_DB: gardenplanner
+    ports:
+      - "5432:5432"
+    volumes:
+      - gardenplanner_pg:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gardenplanner"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      DATABASE_URL: postgres://gardenplanner:gardenplanner@postgres:5432/gardenplanner
+      JWT_SECRET: replace-with-a-long-random-secret
+      WEB_ORIGIN: http://localhost:4173
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      VITE_API_URL: http://localhost:8080
+    ports:
+      - "4173:4173"
+    depends_on:
+      - api
+
+volumes:
+  gardenplanner_pg:

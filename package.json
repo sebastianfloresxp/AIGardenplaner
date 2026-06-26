@@ -1,0 +1,25 @@
+{
+  "name": "gardenplanner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GardenPlanner SaaS monorepo",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run build -w packages/shared && npm run build -w packages/engine && concurrently -n api,web -c green,blue \"npm run dev -w apps/api\" \"npm run dev -w apps/web\"",
+    "build": "npm run build -w packages/shared && npm run build -w packages/engine && npm run build -w apps/api && npm run build -w apps/web",
+    "typecheck": "tsc -b",
+    "lint": "npm run typecheck",
+    "start": "npm run start -w apps/api",
+    "seed:db": "psql \"$DATABASE_URL\" -f db/schema.sql"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.3",
+    "typescript": "^5.8.3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
