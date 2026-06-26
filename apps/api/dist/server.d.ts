@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./loadEnv.js";
 import { type User } from "./store.js";
 declare global {
     namespace Express {

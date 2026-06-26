@@ -26,12 +26,12 @@ The API uses an in-memory store when `DATABASE_URL` is not set, so the product c
 For persistent local development:
 
 ```bash
-docker compose up postgres
-npm run seed:db
-npm run dev
+npm run db:up
+npm run db:seed:docker
+npm run dev:db
 ```
 
-Stripe is optional locally. Without `STRIPE_SECRET_KEY` and `STRIPE_PRICE_ID`, the API will keep running and return a setup message from billing endpoints.
+Stripe is optional locally. Without `STRIPE_SECRET_KEY` and `STRIPE_PRICE_ID`, the API will keep running and return a setup message from billing endpoints. For local Stripe testing, put API-only secrets in `apps/api/.env.local`. Hosted Stripe Checkout redirects do not require the publishable key in the frontend.
 
 ## Docker
 
@@ -53,6 +53,7 @@ Postgres: localhost:5432
 - `db/schema.sql` - relational production schema.
 - `docs/architecture.md` - system architecture and scaling plan.
 - `docs/api.md` - API specification.
+- `docs/deployment.md` - Render deployment guide.
 - `docs/roadmap.md` - development roadmap.
 
 ## Current Product Boundaries

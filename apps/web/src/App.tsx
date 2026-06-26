@@ -233,11 +233,16 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const billingState = params.get("billing");
     if (!session || !billingState) return;
-    void refreshSubscription(
-      billingState === "success"
-        ? "Checking your subscription with GardenPlanner..."
-        : "Checkout was canceled. Your plan was not changed."
-    );
+    const checkoutSessionId = params.get("session_id");
+    if (billingState === "success" && checkoutSessionId) {
+      void confirmCheckoutSession(checkoutSessionId);
+    } else {
+      void refreshSubscription(
+        billingState === "success"
+          ? "Checking your subscription with GardenPlanner..."
+          : "Checkout was canceled. Your plan was not changed."
+      );
+    }
     window.history.replaceState({}, document.title, window.location.pathname);
   }, [session?.token]);
 
@@ -285,6 +290,22 @@ export default function App() {
     }
   }
 
+  async function confirmCheckoutSession(checkoutSessionId: string) {
+    if (!session) return;
+    try {
+      const result = await api<{ tier: PlanTier; premiumEnabled: boolean }>(`/api/billing/checkout-session/${encodeURIComponent(checkoutSessionId)}`, {
+        token: session.token
+      });
+      const updated = { ...session, user: { ...session.user, tier: result.tier } };
+      setSession(updated);
+      localStorage.setItem("gardenplanner-session", JSON.stringify(updated));
+      setStatus(result.premiumEnabled ? "Premium billing confirmed." : "Checkout confirmed. Subscription is still processing.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Checkout verification failed");
+      await refreshSubscription("Subscription status checked.");
+    }
+  }
+
   async function simulateSubscription(nextTier: PlanTier) {
     if (!session) {
       setPreferences((current) => ({ ...current, tier: nextTier }));
@@ -294,7 +315,7 @@ export default function App() {
 
     if (nextTier === "premium" && session.user.tier !== "premium") {
       try {
-        const result = await api<{ url?: string }>("/api/billing/checkout", {
+        const result = await api<{ url?: string; sessionId?: string }>("/api/billing/checkout", {
           method: "POST",
           token: session.token
         });

@@ -13,9 +13,9 @@
     "@gardenplanner/shared": "0.1.0",
     "@vitejs/plugin-react": "^6.0.2",
     "lucide-react": "^0.468.0",
-    "vite": "^8.0.16",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "vite": "^8.0.16"
   },
   "devDependencies": {
     "@types/node": "^22.15.29",

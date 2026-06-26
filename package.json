@@ -13,7 +13,13 @@
     "typecheck": "tsc -b",
     "lint": "npm run typecheck",
     "start": "npm run start -w apps/api",
-    "seed:db": "psql \"$DATABASE_URL\" -f db/schema.sql"
+    "seed:db": "npm run db:migrate",
+    "db:migrate": "node scripts/migrate-db.mjs",
+    "db:up": "docker compose up -d postgres && npm run db:wait",
+    "db:wait": "docker compose exec -T postgres sh -c 'until pg_isready -U gardenplanner -d gardenplanner; do sleep 1; done'",
+    "db:seed:docker": "docker compose exec -T postgres psql -U gardenplanner -d gardenplanner < db/schema.sql",
+    "dev:db": "DATABASE_URL=postgres://gardenplanner:gardenplanner@localhost:5432/gardenplanner npm run dev",
+    "stripe:create-price": "node scripts/create-stripe-premium-price.mjs"
   },
   "devDependencies": {
     "concurrently": "^10.0.3",

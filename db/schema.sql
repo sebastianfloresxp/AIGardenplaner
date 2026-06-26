@@ -1,9 +1,28 @@
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
-CREATE TYPE plan_tier AS ENUM ('free', 'premium');
-CREATE TYPE subscription_status AS ENUM ('trialing', 'active', 'past_due', 'canceled', 'incomplete');
-CREATE TYPE report_type AS ENUM ('design', 'calendar', 'shopping');
-CREATE TYPE report_status AS ENUM ('queued', 'rendering', 'ready', 'failed');
+DO $$
+BEGIN
+  CREATE TYPE plan_tier AS ENUM ('free', 'premium');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  CREATE TYPE subscription_status AS ENUM ('trialing', 'active', 'past_due', 'canceled', 'incomplete');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  CREATE TYPE report_type AS ENUM ('design', 'calendar', 'shopping');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  CREATE TYPE report_status AS ENUM ('queued', 'rendering', 'ready', 'failed');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

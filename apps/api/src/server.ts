@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./loadEnv.js";
 import bcrypt from "bcryptjs";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -136,7 +136,7 @@ app.post(
       customer: customerId,
       customer_email: customerId ? undefined : req.user.email,
       line_items: [{ price: env.stripePriceId!, quantity: 1 }],
-      success_url: env.billingSuccessUrl,
+      success_url: withCheckoutSessionParam(env.billingSuccessUrl),
       cancel_url: env.billingCancelUrl,
       client_reference_id: req.user.id,
       metadata: { userId: req.user.id },
@@ -145,7 +145,27 @@ app.post(
 
     const checkoutCustomerId = stripeId(checkoutSession.customer);
     if (checkoutCustomerId) await store.recordStripeCustomer(req.user.id, checkoutCustomerId);
-    res.json({ data: { url: checkoutSession.url } });
+    res.json({ data: { url: checkoutSession.url, sessionId: checkoutSession.id } });
+  })
+);
+
+app.get(
+  "/api/billing/checkout-session/:sessionId",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    ensureStripeBilling();
+    const checkoutSession = await stripe!.checkout.sessions.retrieve(req.params.sessionId, {
+      expand: ["subscription"]
+    });
+    const userId = checkoutSession.metadata?.userId ?? checkoutSession.client_reference_id;
+    if (userId !== req.user.id) throw new HttpError(403, "That checkout session does not belong to this account.");
+    const user = await applyCheckoutSession(checkoutSession, req.user.id);
+    res.json({
+      data: {
+        tier: user?.tier ?? req.user.tier,
+        premiumEnabled: (user?.tier ?? req.user.tier) === "premium"
+      }
+    });
   })
 );
 
@@ -297,20 +317,7 @@ async function requireAuth(req: Request, _res: Response, next: NextFunction) {
 async function handleStripeEvent(event: Stripe.Event): Promise<void> {
   if (event.type === "checkout.session.completed") {
     const checkoutSession = event.data.object as Stripe.Checkout.Session;
-    const userId = checkoutSession.metadata?.userId ?? checkoutSession.client_reference_id ?? undefined;
-    const customerId = stripeId(checkoutSession.customer);
-    const subscriptionId = stripeId(checkoutSession.subscription);
-
-    if (userId && customerId) await store.recordStripeCustomer(userId, customerId);
-    if (customerId && subscriptionId) {
-      await store.upsertSubscription({
-        userId,
-        providerCustomerId: customerId,
-        providerSubscriptionId: subscriptionId,
-        status: checkoutSession.payment_status === "paid" ? "active" : "incomplete",
-        tier: "premium"
-      });
-    }
+    await applyCheckoutSession(checkoutSession, checkoutSession.metadata?.userId ?? checkoutSession.client_reference_id ?? undefined);
     return;
   }
 
@@ -349,6 +356,38 @@ function ensureStripeBilling(): void {
   if (!stripe || !env.stripePriceId) {
     throw new HttpError(501, "Stripe billing is not configured yet. Set STRIPE_SECRET_KEY and STRIPE_PRICE_ID.");
   }
+}
+
+async function applyCheckoutSession(checkoutSession: Stripe.Checkout.Session, userId?: string): Promise<User | undefined> {
+  const customerId = stripeId(checkoutSession.customer);
+  if (userId && customerId) await store.recordStripeCustomer(userId, customerId);
+  if (!customerId) return undefined;
+
+  const subscriptionId = stripeId(checkoutSession.subscription);
+  if (!subscriptionId) return undefined;
+
+  const subscription =
+    typeof checkoutSession.subscription === "object" && checkoutSession.subscription
+      ? checkoutSession.subscription
+      : await stripe!.subscriptions.retrieve(subscriptionId);
+  const period = subscriptionPeriod(subscription);
+
+  return store.upsertSubscription({
+    userId,
+    providerCustomerId: customerId,
+    providerSubscriptionId: subscription.id,
+    status: normalizeSubscriptionStatus(subscription.status),
+    tier: "premium",
+    currentPeriodStart: period.currentPeriodStart,
+    currentPeriodEnd: period.currentPeriodEnd,
+    cancelAtPeriodEnd: subscription.cancel_at_period_end
+  });
+}
+
+function withCheckoutSessionParam(url: string): string {
+  if (url.includes("{CHECKOUT_SESSION_ID}") || url.includes("session_id=")) return url;
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}session_id={CHECKOUT_SESSION_ID}`;
 }
 
 function stripeId(value: unknown): string | undefined {

@@ -82,10 +82,14 @@ Response:
 ```json
 {
   "data": {
-    "url": "https://checkout.stripe.com/..."
+    "url": "https://checkout.stripe.com/...",
+    "sessionId": "cs_test_..."
   }
 }
 ```
+`GET /api/billing/checkout-session/:sessionId`
+
+Authenticated. Verifies a completed Checkout session against Stripe and updates the user's Premium entitlement. This lets local and deployed success redirects confirm billing even before the asynchronous webhook arrives.
 
 `POST /api/billing/portal`
 
