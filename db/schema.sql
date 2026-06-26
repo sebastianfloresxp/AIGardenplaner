@@ -139,6 +139,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_gardens_user_id ON gardens(user_id);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_customer_id ON subscriptions(provider_customer_id);
 CREATE INDEX IF NOT EXISTS idx_property_features_garden_id ON property_features(garden_id);
 CREATE INDEX IF NOT EXISTS idx_generated_plans_garden_id ON generated_plans(garden_id);
 CREATE INDEX IF NOT EXISTS idx_placements_plan_id ON plant_placements(plan_id);

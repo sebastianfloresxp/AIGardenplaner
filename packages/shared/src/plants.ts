@@ -1,4 +1,4 @@
-import type { Plant, PlantCategory, SunRequirement, WaterRequirement } from "./types";
+import type { Plant, PlantCategory, SunRequirement, WaterRequirement } from "./types.js";
 
 type PlantInput = Omit<
   Plant,

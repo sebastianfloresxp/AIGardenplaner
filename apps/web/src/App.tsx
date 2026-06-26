@@ -229,6 +229,18 @@ export default function App() {
     setPreferences((current) => ({ ...current, tier: session?.user.tier ?? current.tier }));
   }, [session?.user.tier]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const billingState = params.get("billing");
+    if (!session || !billingState) return;
+    void refreshSubscription(
+      billingState === "success"
+        ? "Checking your subscription with GardenPlanner..."
+        : "Checkout was canceled. Your plan was not changed."
+    );
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }, [session?.token]);
+
   function toggleGoal(goal: Goal) {
     setPreferences((current) => ({
       ...current,
@@ -258,12 +270,62 @@ export default function App() {
     }
   }
 
+  async function refreshSubscription(message = "Subscription refreshed.") {
+    if (!session) return;
+    try {
+      const result = await api<{ tier: PlanTier; premiumEnabled: boolean }>("/api/subscription", {
+        token: session.token
+      });
+      const updated = { ...session, user: { ...session.user, tier: result.tier } };
+      setSession(updated);
+      localStorage.setItem("gardenplanner-session", JSON.stringify(updated));
+      setStatus(message);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Subscription refresh failed");
+    }
+  }
+
   async function simulateSubscription(nextTier: PlanTier) {
     if (!session) {
       setPreferences((current) => ({ ...current, tier: nextTier }));
       setStatus(`Previewing ${nextTier} planning locally`);
       return;
     }
+
+    if (nextTier === "premium" && session.user.tier !== "premium") {
+      try {
+        const result = await api<{ url?: string }>("/api/billing/checkout", {
+          method: "POST",
+          token: session.token
+        });
+        if (result.url) {
+          setStatus("Redirecting to secure Stripe Checkout...");
+          window.location.href = result.url;
+          return;
+        }
+        setStatus("Checkout is ready, but Stripe did not return a redirect URL.");
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : "Stripe Checkout failed");
+      }
+      return;
+    }
+
+    if (session.user.tier === "premium" && nextTier === "free") {
+      try {
+        const result = await api<{ url?: string }>("/api/billing/portal", {
+          method: "POST",
+          token: session.token
+        });
+        if (result.url) {
+          setStatus("Opening secure billing portal...");
+          window.location.href = result.url;
+          return;
+        }
+      } catch {
+        // Simulated Premium accounts in local development have no Stripe customer yet.
+      }
+    }
+
     try {
       const result = await api<{ tier: PlanTier; message: string }>("/api/subscription/simulate", {
         method: "POST",
@@ -429,7 +491,7 @@ export default function App() {
               </button>
             )}
             <button onClick={() => simulateSubscription(tier === "premium" ? "free" : "premium")}>
-              {tier === "premium" ? "Use free" : "Preview premium"}
+              {session ? (tier === "premium" ? "Manage billing" : "Upgrade") : tier === "premium" ? "Use free" : "Preview premium"}
             </button>
           </div>
         </div>

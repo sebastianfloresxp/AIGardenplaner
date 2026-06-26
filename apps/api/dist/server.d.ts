@@ -1,13 +1,5 @@
 import "dotenv/config";
-import { type PlanTier } from "@gardenplanner/shared";
-interface User {
-    id: string;
-    email: string;
-    name: string;
-    passwordHash: string;
-    tier: PlanTier;
-    createdAt: string;
-}
+import { type User } from "./store.js";
 declare global {
     namespace Express {
         interface Request {
@@ -15,4 +7,3 @@ declare global {
         }
     }
 }
-export {};

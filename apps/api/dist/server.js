@@ -4,83 +4,46 @@ import cors from "cors";
 import express from "express";
 import jwt from "jsonwebtoken";
 import PDFDocument from "pdfkit";
+import Stripe from "stripe";
 import { z } from "zod";
 import { generateGardenPlan, lookupClimate, plantDatabaseStats } from "@gardenplanner/engine";
 import { plantsForTier } from "@gardenplanner/shared";
-class MemoryStore {
-    users = new Map();
-    gardens = new Map();
-    async createUser(email, name, passwordHash) {
-        const existing = await this.findUserByEmail(email);
-        if (existing)
-            throw new HttpError(409, "An account already exists for that email.");
-        const now = new Date().toISOString();
-        const user = {
-            id: crypto.randomUUID(),
-            email,
-            name,
-            passwordHash,
-            tier: "free",
-            createdAt: now
-        };
-        this.users.set(user.id, user);
-        return user;
-    }
-    async findUserByEmail(email) {
-        return Array.from(this.users.values()).find((user) => user.email.toLowerCase() === email.toLowerCase());
-    }
-    async findUserById(id) {
-        return this.users.get(id);
-    }
-    async updateTier(userId, tier) {
-        const user = this.users.get(userId);
-        if (!user)
-            throw new HttpError(404, "User not found.");
-        const updated = { ...user, tier };
-        this.users.set(userId, updated);
-        return updated;
-    }
-    async listGardens(userId) {
-        return Array.from(this.gardens.values()).filter((garden) => garden.userId === userId);
-    }
-    async saveGarden(userId, input, plan) {
-        const user = await this.findUserById(userId);
-        if (!user)
-            throw new HttpError(404, "User not found.");
-        const activeGardens = await this.listGardens(userId);
-        if (user.tier === "free" && activeGardens.some((garden) => garden.active)) {
-            throw new HttpError(402, "Free accounts can keep one active garden. Upgrade to Premium for unlimited gardens.");
-        }
-        const now = new Date().toISOString();
-        const garden = {
-            id: crypto.randomUUID(),
-            userId,
-            name: input.name,
-            input,
-            plan,
-            active: true,
-            createdAt: now,
-            updatedAt: now
-        };
-        this.gardens.set(garden.id, garden);
-        return garden;
-    }
-}
-class HttpError extends Error {
-    status;
-    constructor(status, message) {
-        super(message);
-        this.status = status;
-    }
-}
+import { HttpError } from "./errors.js";
+import { createStore } from "./store.js";
 const env = {
     port: Number(process.env.PORT ?? 8080),
+    nodeEnv: process.env.NODE_ENV ?? "development",
     jwtSecret: process.env.JWT_SECRET ?? "dev-secret-change-me",
-    webOrigin: process.env.WEB_ORIGIN ?? "http://localhost:5173"
+    webOrigin: process.env.WEB_ORIGIN ?? "http://localhost:5173",
+    databaseUrl: process.env.DATABASE_URL,
+    stripeSecretKey: process.env.STRIPE_SECRET_KEY,
+    stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET,
+    stripePriceId: process.env.STRIPE_PRICE_ID,
+    billingSuccessUrl: process.env.BILLING_SUCCESS_URL ?? `${process.env.WEB_ORIGIN ?? "http://localhost:5173"}/?billing=success`,
+    billingCancelUrl: process.env.BILLING_CANCEL_URL ?? `${process.env.WEB_ORIGIN ?? "http://localhost:5173"}/?billing=cancel`,
+    billingReturnUrl: process.env.BILLING_RETURN_URL ?? (process.env.WEB_ORIGIN ?? "http://localhost:5173")
 };
-const store = new MemoryStore();
+const { store, kind: storeKind } = createStore(env.databaseUrl);
+const stripe = env.stripeSecretKey ? new Stripe(env.stripeSecretKey) : undefined;
 const app = express();
 app.use(cors({ origin: env.webOrigin, credentials: true }));
+app.post("/api/webhooks/stripe", express.raw({ type: "application/json" }), asyncHandler(async (req, res) => {
+    if (!stripe || !env.stripeWebhookSecret) {
+        throw new HttpError(501, "Stripe webhooks are not configured. Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET.");
+    }
+    const signature = req.headers["stripe-signature"];
+    if (!signature || Array.isArray(signature))
+        throw new HttpError(400, "Missing Stripe webhook signature.");
+    let event;
+    try {
+        event = stripe.webhooks.constructEvent(req.body, signature, env.stripeWebhookSecret);
+    }
+    catch {
+        throw new HttpError(400, "Invalid Stripe webhook signature.");
+    }
+    await handleStripeEvent(event);
+    res.json({ received: true });
+}));
 app.use(express.json({ limit: "15mb" }));
 const authSchema = z.object({
     email: z.string().email(),
@@ -92,7 +55,8 @@ app.get("/health", (_req, res) => {
     res.json({
         status: "ok",
         plantDatabase: plantDatabaseStats,
-        store: "memory",
+        store: storeKind,
+        billingConfigured: Boolean(stripe && env.stripePriceId),
         timestamp: new Date().toISOString()
     });
 });
@@ -123,15 +87,53 @@ app.post("/api/auth/password-reset", asyncHandler(async (req, res) => {
     });
 }));
 app.get("/api/subscription", requireAuth, asyncHandler(async (req, res) => {
-    res.json({ data: { tier: req.user.tier, premiumEnabled: req.user.tier === "premium" } });
+    res.json({
+        data: {
+            tier: req.user.tier,
+            premiumEnabled: req.user.tier === "premium",
+            billingConfigured: Boolean(stripe && env.stripePriceId)
+        }
+    });
+}));
+app.post("/api/billing/checkout", requireAuth, asyncHandler(async (req, res) => {
+    ensureStripeBilling();
+    const customerId = await store.getStripeCustomerId(req.user.id);
+    const checkoutSession = await stripe.checkout.sessions.create({
+        mode: "subscription",
+        customer: customerId,
+        customer_email: customerId ? undefined : req.user.email,
+        line_items: [{ price: env.stripePriceId, quantity: 1 }],
+        success_url: env.billingSuccessUrl,
+        cancel_url: env.billingCancelUrl,
+        client_reference_id: req.user.id,
+        metadata: { userId: req.user.id },
+        subscription_data: { metadata: { userId: req.user.id } }
+    });
+    const checkoutCustomerId = stripeId(checkoutSession.customer);
+    if (checkoutCustomerId)
+        await store.recordStripeCustomer(req.user.id, checkoutCustomerId);
+    res.json({ data: { url: checkoutSession.url } });
+}));
+app.post("/api/billing/portal", requireAuth, asyncHandler(async (req, res) => {
+    ensureStripeBilling();
+    const customerId = await store.getStripeCustomerId(req.user.id);
+    if (!customerId)
+        throw new HttpError(400, "No Stripe customer is attached to this account yet.");
+    const portalSession = await stripe.billingPortal.sessions.create({
+        customer: customerId,
+        return_url: env.billingReturnUrl
+    });
+    res.json({ data: { url: portalSession.url } });
 }));
 app.post("/api/subscription/simulate", requireAuth, asyncHandler(async (req, res) => {
+    if (env.nodeEnv === "production")
+        throw new HttpError(403, "Subscription simulation is disabled in production.");
     const parsed = planTierSchema.parse(req.body);
     const user = await store.updateTier(req.user.id, parsed.tier);
     res.json({
         data: {
             tier: user.tier,
-            message: "Subscription state updated. Replace this endpoint with Stripe Checkout and webhooks before launch."
+            message: "Development subscription state updated. Production upgrades use Stripe Checkout and webhooks."
         }
     });
 }));
@@ -195,7 +197,7 @@ app.use((err, _req, res, _next) => {
     res.status(500).json({ error: { message: "Unexpected server error." } });
 });
 app.listen(env.port, () => {
-    console.log(`GardenPlanner API listening on http://localhost:${env.port}`);
+    console.log(`GardenPlanner API listening on http://localhost:${env.port} using ${storeKind} store`);
 });
 function publicSession(user) {
     return {
@@ -224,6 +226,78 @@ async function requireAuth(req, _res, next) {
     catch (error) {
         next(error instanceof Error ? error : new HttpError(401, "Authentication required."));
     }
+}
+async function handleStripeEvent(event) {
+    if (event.type === "checkout.session.completed") {
+        const checkoutSession = event.data.object;
+        const userId = checkoutSession.metadata?.userId ?? checkoutSession.client_reference_id ?? undefined;
+        const customerId = stripeId(checkoutSession.customer);
+        const subscriptionId = stripeId(checkoutSession.subscription);
+        if (userId && customerId)
+            await store.recordStripeCustomer(userId, customerId);
+        if (customerId && subscriptionId) {
+            await store.upsertSubscription({
+                userId,
+                providerCustomerId: customerId,
+                providerSubscriptionId: subscriptionId,
+                status: checkoutSession.payment_status === "paid" ? "active" : "incomplete",
+                tier: "premium"
+            });
+        }
+        return;
+    }
+    if (event.type === "customer.subscription.created" ||
+        event.type === "customer.subscription.updated" ||
+        event.type === "customer.subscription.deleted") {
+        const subscription = event.data.object;
+        const customerId = stripeId(subscription.customer);
+        if (!customerId)
+            return;
+        const userId = subscription.metadata?.userId ?? (await store.findUserIdByStripeCustomerId(customerId));
+        const period = subscriptionPeriod(subscription);
+        await store.upsertSubscription({
+            userId,
+            providerCustomerId: customerId,
+            providerSubscriptionId: subscription.id,
+            status: normalizeSubscriptionStatus(subscription.status),
+            tier: "premium",
+            currentPeriodStart: period.currentPeriodStart,
+            currentPeriodEnd: period.currentPeriodEnd,
+            cancelAtPeriodEnd: subscription.cancel_at_period_end
+        });
+    }
+}
+function normalizeSubscriptionStatus(status) {
+    if (status === "active" || status === "trialing" || status === "past_due" || status === "canceled" || status === "incomplete") {
+        return status;
+    }
+    if (status === "unpaid" || status === "paused")
+        return "canceled";
+    return "incomplete";
+}
+function ensureStripeBilling() {
+    if (!stripe || !env.stripePriceId) {
+        throw new HttpError(501, "Stripe billing is not configured yet. Set STRIPE_SECRET_KEY and STRIPE_PRICE_ID.");
+    }
+}
+function stripeId(value) {
+    if (typeof value === "string")
+        return value;
+    if (value && typeof value === "object" && "id" in value && typeof value.id === "string") {
+        return value.id;
+    }
+    return undefined;
+}
+function stripeTimestampToIso(value) {
+    return value ? new Date(value * 1000).toISOString() : undefined;
+}
+function subscriptionPeriod(subscription) {
+    const periodSource = subscription;
+    const firstItem = periodSource.items?.data?.[0];
+    return {
+        currentPeriodStart: stripeTimestampToIso(periodSource.current_period_start ?? firstItem?.current_period_start),
+        currentPeriodEnd: stripeTimestampToIso(periodSource.current_period_end ?? firstItem?.current_period_end)
+    };
 }
 function asyncHandler(handler) {
     return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);

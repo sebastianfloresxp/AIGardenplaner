@@ -1,3 +1,3 @@
-export * from "./types";
-export * from "./plants";
+export * from "./types.js";
+export * from "./plants.js";
 //# sourceMappingURL=index.js.map

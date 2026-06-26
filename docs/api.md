@@ -71,11 +71,38 @@ Authorization: Bearer <token>
 
 `GET /api/subscription`
 
-Returns the current tier.
+Returns the current tier and whether billing is configured.
+
+`POST /api/billing/checkout`
+
+Authenticated. Creates a Stripe Checkout subscription session for Premium.
+
+Response:
+
+```json
+{
+  "data": {
+    "url": "https://checkout.stripe.com/..."
+  }
+}
+```
+
+`POST /api/billing/portal`
+
+Authenticated. Creates a Stripe Billing Portal session for an account with a Stripe customer.
+
+`POST /api/webhooks/stripe`
+
+Stripe webhook endpoint. Configure this URL in Stripe and send at least:
+
+- `checkout.session.completed`
+- `customer.subscription.created`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
 
 `POST /api/subscription/simulate`
 
-Development-only tier change endpoint.
+Development-only tier change endpoint. Disabled when `NODE_ENV=production`.
 
 ```json
 {
@@ -83,7 +110,7 @@ Development-only tier change endpoint.
 }
 ```
 
-Production replacement: Stripe Checkout and webhook-confirmed entitlements.
+Production entitlements are confirmed by Stripe webhooks.
 
 ## Plants
 

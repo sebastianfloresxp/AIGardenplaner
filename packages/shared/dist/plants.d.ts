@@ -1,4 +1,4 @@
-import type { Plant, PlantCategory } from "./types";
+import type { Plant, PlantCategory } from "./types.js";
 export declare const plants: Plant[];
 export declare const freePlants: Plant[];
 export declare const premiumPlants: Plant[];
